@@ -497,6 +497,11 @@ var OS_TRACKING = {
   var q = new URLSearchParams(location.search);
   var bookingId = q.get("invitee_uuid") || "";
   var key = "os_conv_" + (bookingId || "nobooking");
+  /* Read invitee details before the address is cleaned, then send them as Meta advanced matching. */
+  var inviteeEmail = q.get("invitee_email") || "";
+  var inviteeName = q.get("invitee_full_name") || "";
+  var inviteePhone = q.get("answer_2") || "";
+  var googleTraffic = !!(q.get("gclid") || String(q.get("utm_source") || "").toLowerCase() === "google");
   /* Calendly puts the invitee's name, email, phone and answers in this page's address.
      Remove them before the ad tags load, so no personal details are sent to Google or Meta. */
   try{
@@ -508,10 +513,28 @@ var OS_TRACKING = {
   var already = false;
   try{ already = !!localStorage.getItem(key); }catch(e){}
 
-  /* Google tag loads on every visit. Google Ads counts the booking with the
-     "page load" conversion rule for this URL (set to Count: One per ad click),
-     and the tag reads the ad-click cookie saved on outsearched.com. */
-  if(cfg.GOOGLE_ADS_ID){
+  function metaEmail(s){ return String(s||"").trim().toLowerCase(); }
+  function metaPhone(s){
+    var d = String(s||"").replace(/\D/g,"").replace(/^0+/,"");
+    if(d.length === 10) d = "1" + d;
+    return d;
+  }
+  function metaName(s){ return String(s||"").trim().toLowerCase().replace(/[^a-z\u00c0-\u024f]/g,""); }
+  function splitName(full){
+    var p = String(full||"").trim().split(/\s+/).filter(Boolean);
+    return {fn: p[0] || "", ln: p.length > 1 ? p[p.length-1] : ""};
+  }
+  function matchData(){
+    var names = splitName(inviteeName), ud = {};
+    var em = metaEmail(inviteeEmail); if(em) ud.em = em;
+    var ph = metaPhone(inviteePhone); if(ph) ud.ph = ph;
+    var fn = metaName(names.fn); if(fn) ud.fn = fn;
+    var ln = metaName(names.ln); if(ln) ud.ln = ln;
+    return ud;
+  }
+
+  /* Google tag loads only for Google Ads visits (gclid or utm_source=google). */
+  if(cfg.GOOGLE_ADS_ID && googleTraffic){
     var s=document.createElement('script'); s.async=true; s.src='https://www.googletagmanager.com/gtag/js?id='+cfg.GOOGLE_ADS_ID; document.head.appendChild(s);
     window.dataLayer=window.dataLayer||[]; window.gtag=function(){dataLayer.push(arguments);};
     gtag('js', new Date());
@@ -524,14 +547,16 @@ var OS_TRACKING = {
   /* Meta: one Schedule event per booking (refresh-safe). */
   if(cfg.META_PIXEL_ID){
     !function(f,b,e,v,n,t,s){if(f.fbq)return;n=f.fbq=function(){n.callMethod?n.callMethod.apply(n,arguments):n.queue.push(arguments)};if(!f._fbq)f._fbq=n;n.push=n;n.loaded=!0;n.version='2.0';n.queue=[];t=b.createElement(e);t.async=!0;t.src=v;s=b.getElementsByTagName(e)[0];s.parentNode.insertBefore(t,s)}(window,document,'script','https://connect.facebook.net/en_US/fbevents.js');
-    fbq('init', cfg.META_PIXEL_ID);
+    var ud = matchData();
+    if(Object.keys(ud).length) fbq('init', cfg.META_PIXEL_ID, ud);
+    else fbq('init', cfg.META_PIXEL_ID);
     fbq('track', 'PageView');
     if(!already){
       fbq('track', 'Schedule', {content_name: q.get("event_type_name") || "Strategy Call"}, bookingId ? {eventID: bookingId} : undefined);
     }
   }
 
-  if(!already && (cfg.META_PIXEL_ID || cfg.GOOGLE_ADS_LABEL)){ try{ localStorage.setItem(key, "1"); }catch(e){} }
+  if(!already && (cfg.META_PIXEL_ID || (cfg.GOOGLE_ADS_LABEL && googleTraffic))){ try{ localStorage.setItem(key, "1"); }catch(e){} }
 })(OS_TRACKING);
 </script>
 
